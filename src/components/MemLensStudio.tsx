@@ -489,8 +489,12 @@ export default function MemLensStudio() {
           body: JSON.stringify({ code: srcCode, stdin: srcStdin, maxSteps: 500 }),
           signal: controller.signal,
         });
-        if (res.ok) {
-          data = (await res.json()) as TraceResponse;
+        const contentType = res.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const parsed = (await res.json()) as Partial<TraceResponse>;
+          if (typeof parsed.ok === "boolean") {
+            data = parsed as TraceResponse;
+          }
         }
       } catch (fetchErr) {
         if (fetchErr instanceof DOMException && fetchErr.name === "AbortError") {
@@ -500,7 +504,9 @@ export default function MemLensStudio() {
 
       // Static GitHub Pages fallback: load pre-recorded demo trace for matching preset
       if (!data) {
-        const matchedPreset = CPP_PRESETS.find((p) => p.code.trim() === srcCode.trim());
+        const normalize = (s: string) => s.replace(/\r\n/g, "\n").trim();
+        const normalizedSrc = normalize(srcCode);
+        const matchedPreset = CPP_PRESETS.find((p) => normalize(p.code) === normalizedSrc);
         if (matchedPreset) {
           const demoRes = await fetch(
             `${base}/demo-traces/${matchedPreset.id}.json`,
@@ -513,8 +519,10 @@ export default function MemLensStudio() {
       }
 
       if (!data) {
-        setTraceError("Live C++ compilation requires running MemLens locally (pnpm dev).");
-        setRawCompilerOutput("Live C++ compilation requires running MemLens locally (pnpm dev).");
+        const msg =
+          "Live C++ compilation is unavailable on static hosting (GitHub Pages). Select a preset to replay its pre-recorded trace, or run MemLens locally with pnpm dev.";
+        setTraceError(msg);
+        setRawCompilerOutput(msg);
         setSteps([]);
         setStepIndex(0);
         return;
