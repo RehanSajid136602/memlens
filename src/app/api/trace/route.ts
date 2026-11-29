@@ -1,9 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { spawn } from "child_process";
+import fs from "fs";
 import path from "path";
 import type { TraceResponse } from "@/types/trace";
 
 export const runtime = "nodejs";
+
+function resolvePythonBin(): string | null {
+  if (process.env.MEMLENS_PYTHON && fs.existsSync(process.env.MEMLENS_PYTHON)) {
+    return process.env.MEMLENS_PYTHON;
+  }
+
+  const candidates = [
+    "/usr/bin/python3",
+    "/usr/local/bin/python3",
+    "/opt/homebrew/bin/python3",
+    "/usr/bin/python",
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const bin of ["python3", "python", "python3.exe", "python.exe"]) {
+      const full = path.join(dir, bin);
+      if (fs.existsSync(full)) return full;
+    }
+  }
+
+  return null;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,10 +53,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const pythonBin = resolvePythonBin();
+    if (!pythonBin) {
+      return NextResponse.json<TraceResponse>(
+        {
+          ok: false,
+          steps: [],
+          error:
+            "Python 3 not found in PATH or /usr/bin/python3. Install python3, g++, and gdb (or set MEMLENS_PYTHON).",
+        },
+        { status: 500 }
+      );
+    }
+
     const scriptPath = path.join(process.cwd(), "tracer", "trace_runner.py");
+    const envPath = [process.env.PATH, "/usr/local/bin", "/usr/bin", "/bin"]
+      .filter(Boolean)
+      .join(path.delimiter);
+
     const result = await new Promise<TraceResponse>((resolve) => {
-      const child = spawn("python3", [scriptPath], {
+      const child = spawn(pythonBin, [scriptPath], {
         cwd: process.cwd(),
+        env: { ...process.env, PATH: envPath },
         stdio: ["pipe", "pipe", "pipe"],
       });
 
